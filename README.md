@@ -38,7 +38,7 @@ An interactive, high-performance web application built with **Streamlit**, **Num
 ## 📁 Project Structure
 
 ```
-hmm_nlp_app/
+615-Project/
 ├── app.py                # Streamlit interactive application & Plotly visualizations
 ├── hmm_engine.py         # Pure mathematical engine (Viterbi, Forward, Backward, Gamma, Baum-Welch)
 ├── data_manager.py       # Tokenizer, morphological OOV heuristics, and model I/O
@@ -48,7 +48,15 @@ hmm_nlp_app/
 │   └── ner_model.json    # Pre-trained CoNLL BIO NER HMM parameters
 ├── tests/
 │   └── test_hmm.py       # Mathematical invariant test suite (pytest)
+├── docs/
+│   ├── DESIGN_DOCUMENT.md                  # Comprehensive technical specification
+│   ├── HMM design doc.pdf                  # Formatted design document PDF
+│   ├── hmm_nlp_app_design_document.pdf     # Exported PDF design documentation
+│   └── hmm_nlp_app_design_document.html    # HTML design specification
+├── run_app.bat           # Windows batch launcher (uses project .venv)
+├── run_app.ps1           # PowerShell launcher (uses project .venv)
 ├── requirements.txt      # Dependency specification
+├── .gitignore            # Git ignore specification
 └── README.md             # Documentation
 ```
 
@@ -56,18 +64,19 @@ hmm_nlp_app/
 
 ## 🚀 Quick Start
 
-### 1. Install Dependencies
-```bash
-pip install -r requirements.txt
+### 1. Launch via Quick Launchers (Windows)
+Double-click `run_app.bat` or run in PowerShell:
+```powershell
+.\run_app.ps1
 ```
 
-### 2. Run the Verification Tests
-```bash
-pytest tests/test_hmm.py -v
-```
-
-### 3. Launch the Interactive Application
+### 2. Manual Launch
 ```bash
 streamlit run app.py
 ```
 The application will launch in your browser at `http://localhost:8501`.
+
+### 3. Run the Verification Tests
+```bash
+pytest tests/test_hmm.py -v
+```
