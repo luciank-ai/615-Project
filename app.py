@@ -11,9 +11,11 @@ Demonstrates:
 """
 
 import copy
+import hashlib
+import json
 import os
 import sys
-from typing import Any, Dict, List, Optional
+from typing import Any, Dict, List, Optional, Tuple
 import numpy as np
 import pandas as pd
 import plotly.express as px
@@ -133,6 +135,46 @@ if "pos_em_history" not in st.session_state:
     st.session_state["pos_em_history"] = []
 if "ner_em_history" not in st.session_state:
     st.session_state["ner_em_history"] = []
+if "pos_input_box" not in st.session_state:
+    st.session_state["pos_input_box"] = SHOWCASE_EXAMPLES["pos"][0]["text"]
+if "ner_input_box" not in st.session_state:
+    st.session_state["ner_input_box"] = SHOWCASE_EXAMPLES["ner"][0]["text"]
+if "bw_text_area_pos" not in st.session_state:
+    st.session_state["bw_text_area_pos"] = (
+        "The government announced substantial reforms yesterday .\n"
+        "Financial analysts can forecast new market trends ."
+    )
+if "bw_text_area_ner" not in st.session_state:
+    st.session_state["bw_text_area_ner"] = (
+        "Microsoft acquired GitHub in San Francisco .\n"
+        "Satya Nadella spoke at the summit in Washington ."
+    )
+if "corr_sent_input_pos" not in st.session_state:
+    st.session_state["corr_sent_input_pos"] = "They can fish in a can ."
+if "corr_sent_input_ner" not in st.session_state:
+    st.session_state["corr_sent_input_ner"] = "Apple announced that Paris Jackson visited Paris yesterday ."
+
+
+def _sync_example_input(select_key: str, input_key: str, examples: List[Dict[str, str]]) -> None:
+    """Update the text area session state when a curated benchmark is chosen."""
+    chosen = st.session_state.get(select_key)
+    for ex in examples:
+        if ex["title"] == chosen:
+            st.session_state[input_key] = ex["text"]
+            break
+
+
+def _serialize_model_json(model: Dict[str, Any]) -> bytes:
+    """Serialize an in-memory HMM model dict to JSON bytes for download."""
+    payload = {
+        "metadata": model.get("metadata", {}),
+        "states": model["states"],
+        "vocab": model["vocab"],
+        "log_pi": model["log_pi"].tolist(),
+        "log_A": model["log_A"].tolist(),
+        "log_B": model["log_B"].tolist(),
+    }
+    return json.dumps(payload, ensure_ascii=False).encode("utf-8")
 
 
 # ==============================================================================
@@ -151,7 +193,7 @@ with st.sidebar:
 
     st.markdown("---")
     st.subheader("Reset & Persistence")
-    if st.button("🔄 Reset Models to Factory Defaults"):
+    if st.button("🔄 Reset Models to Factory Defaults", key="reset_models_btn"):
         st.session_state["pos_model"] = copy.deepcopy(baseline_pos)
         st.session_state["ner_model"] = copy.deepcopy(baseline_ner)
         st.session_state["pos_em_history"] = []
@@ -161,7 +203,11 @@ with st.sidebar:
 
     st.markdown("---")
     st.subheader("State Space Legend")
-    selected_task_legend = st.selectbox("Explore Tag Definitions", ["POS (Universal)", "NER (CoNLL BIO)"])
+    selected_task_legend = st.selectbox(
+        "Explore Tag Definitions",
+        ["POS (Universal)", "NER (CoNLL BIO)"],
+        key="sidebar_legend_select",
+    )
     tags_to_show = UNIVERSAL_POS_TAGS if selected_task_legend.startswith("POS") else CONLL_NER_TAGS
     for tag in tags_to_show:
         desc = TAG_DESCRIPTIONS.get(tag, "")
@@ -258,11 +304,11 @@ def plot_trellis_heatmap(
     )
 
     fig.update_layout(
-        title=title,
+        title=dict(text=title, x=0.0, xanchor="left"),
         xaxis_title="Observation Tokens (Time Step t)",
         yaxis_title="Hidden States",
-        height=450,
-        margin=dict(l=40, r=40, t=50, b=40),
+        height=460,
+        margin=dict(l=40, r=40, t=70, b=50),
         template="plotly_white",
     )
     return fig
@@ -293,13 +339,20 @@ def plot_posterior_distribution(
 
     fig.update_layout(
         barmode="stack",
-        title=title,
+        title=dict(text=title, x=0.0, xanchor="left"),
         xaxis_title="Observation Tokens",
         yaxis_title="Posterior Probability (%)",
         yaxis=dict(range=[0, 100]),
-        height=400,
-        margin=dict(l=40, r=40, t=50, b=40),
-        legend=dict(orientation="h", yanchor="bottom", y=1.02, xanchor="right", x=1),
+        height=430,
+        margin=dict(l=50, r=30, t=65, b=60),
+        legend=dict(
+            title_text="Hidden State",
+            orientation="v",
+            yanchor="top",
+            y=1.0,
+            xanchor="left",
+            x=1.02,
+        ),
         template="plotly_white",
     )
     return fig
@@ -378,7 +431,8 @@ def process_tagging_task(task: str, text: str):
                 tokens, states, trellis, best_path,
                 title=f"Viterbi Dynamic Programming Trellis V[t, s] (Optimal Joint Log-Prob = {best_logprob:.3f})"
             ),
-            use_container_width=True,
+            width="stretch",
+            key=f"{task}_trellis_chart",
         )
         st.caption(
             "💡 **How to read**: The red path marks the optimal state trajectory Q* maximizing "
@@ -391,7 +445,8 @@ def process_tagging_task(task: str, text: str):
                 tokens, states, gamma, best_path,
                 title=f"Token-Level Posterior Marginal State Probabilities γ_t(s) (%)"
             ),
-            use_container_width=True,
+            width="stretch",
+            key=f"{task}_posterior_chart",
         )
 
         st.subheader("Viterbi (Global Joint) vs. Marginal (Local Argmax) Decoding")
@@ -417,11 +472,21 @@ def process_tagging_task(task: str, text: str):
                 "Marginal Confidence": f"{m_conf:.1f}%",
                 "Comparison": is_match,
             })
-        st.dataframe(pd.DataFrame(comp_data), use_container_width=True)
+        st.dataframe(pd.DataFrame(comp_data), width="stretch")
 
     with subtab3:
         st.markdown("### Interactive Token Arithmetic Inspector")
-        t_sel = st.slider("Select Token Position (t)", min_value=1, max_value=len(tokens), value=1)
+        if len(tokens) > 1:
+            t_sel = st.slider(
+                "Select Token Position (t)",
+                min_value=1,
+                max_value=len(tokens),
+                value=1,
+                key=f"{task}_step_slider",
+            )
+        else:
+            t_sel = 1
+            st.caption("Showing token position t = 1 (single-token input).")
         t_idx = t_sel - 1
         curr_token = tokens[t_idx]
         curr_step = step_details[t_idx]
@@ -437,7 +502,7 @@ def process_tagging_task(task: str, text: str):
                 "log B_s(w)": [f"{emissions[0, i]:.3f}" for i in range(len(states))],
                 "V[1, s] = log π + log B": [f"{trellis[0, i]:.3f}" for i in range(len(states))],
             })
-            st.dataframe(init_df, use_container_width=True)
+            st.dataframe(init_df, width="stretch")
         else:
             candidates = curr_step["candidates"]
             best_prev = curr_step["best_prev"]
@@ -462,11 +527,16 @@ def process_tagging_task(task: str, text: str):
                     "Total V[t, j]": f"{v_curr:.3f}",
                     "Is Winning Path?": "⭐ YES" if j == best_path[t_idx] else "No",
                 })
-            st.dataframe(pd.DataFrame(step_rows), use_container_width=True)
+            st.dataframe(pd.DataFrame(step_rows), width="stretch")
 
     with subtab4:
         st.subheader("Raw Dynamic Programming Lattices")
-        view_opt = st.radio("Select Matrix to View", ["Viterbi Lattice V[t, s]", "Forward Lattice α[t, s]", "Backward Lattice β[t, s]", "Posteriors γ[t, s]"], horizontal=True)
+        view_opt = st.radio(
+            "Select Matrix to View",
+            ["Viterbi Lattice V[t, s]", "Forward Lattice α[t, s]", "Backward Lattice β[t, s]", "Posteriors γ[t, s]"],
+            horizontal=True,
+            key=f"{task}_matrix_view_radio",
+        )
         cols = [f"{t+1}_{tok}" for t, tok in enumerate(tokens)]
         if "Viterbi" in view_opt:
             df = pd.DataFrame(trellis.T, index=states, columns=cols)
@@ -477,9 +547,15 @@ def process_tagging_task(task: str, text: str):
         else:
             df = pd.DataFrame(gamma.T, index=states, columns=cols)
 
-        st.dataframe(df, use_container_width=True)
+        st.dataframe(df, width="stretch")
         csv = df.to_csv().encode("utf-8")
-        st.download_button("📥 Download Matrix as CSV", data=csv, file_name=f"{task}_{view_opt.split()[0].lower()}_matrix.csv", mime="text/csv")
+        st.download_button(
+            "📥 Download Matrix as CSV",
+            data=csv,
+            file_name=f"{task}_{view_opt.split()[0].lower()}_matrix.csv",
+            mime="text/csv",
+            key=f"{task}_download_matrix_btn",
+        )
 
 
 # ==============================================================================
@@ -494,15 +570,19 @@ with tab_pos:
 
     pos_examples = SHOWCASE_EXAMPLES["pos"]
     example_titles = ["-- Select a pre-loaded ambiguity benchmark --"] + [ex["title"] for ex in pos_examples]
-    selected_ex = st.selectbox("Choose a Curated Ambiguity Benchmark:", example_titles, key="pos_ex_select")
+    selected_ex = st.selectbox(
+        "Choose a Curated Ambiguity Benchmark:",
+        example_titles,
+        key="pos_ex_select",
+        on_change=_sync_example_input,
+        args=("pos_ex_select", "pos_input_box", pos_examples),
+    )
 
-    default_text = "Time flies like an arrow ; fruit flies like a banana ."
     if selected_ex != example_titles[0]:
         ex_obj = next(ex for ex in pos_examples if ex["title"] == selected_ex)
-        default_text = ex_obj["text"]
         st.info(f"💡 **Pedagogical Insight**: {ex_obj['notes']}")
 
-    pos_input = st.text_area("Input Text for POS Tagging:", value=default_text, height=80, key="pos_input_box")
+    pos_input = st.text_area("Input Text for POS Tagging:", height=80, key="pos_input_box")
 
     if st.button("🚀 Run POS HMM Tagger", key="run_pos_btn", type="primary"):
         process_tagging_task("pos", pos_input)
@@ -522,15 +602,19 @@ with tab_ner:
 
     ner_examples = SHOWCASE_EXAMPLES["ner"]
     ner_titles = ["-- Select a pre-loaded entity ambiguity benchmark --"] + [ex["title"] for ex in ner_examples]
-    selected_ner_ex = st.selectbox("Choose a Curated Entity Benchmark:", ner_titles, key="ner_ex_select")
+    selected_ner_ex = st.selectbox(
+        "Choose a Curated Entity Benchmark:",
+        ner_titles,
+        key="ner_ex_select",
+        on_change=_sync_example_input,
+        args=("ner_ex_select", "ner_input_box", ner_examples),
+    )
 
-    default_ner_text = "Apple announced that Paris Jackson visited Paris yesterday ."
     if selected_ner_ex != ner_titles[0]:
         ex_obj = next(ex for ex in ner_examples if ex["title"] == selected_ner_ex)
-        default_ner_text = ex_obj["text"]
         st.info(f"💡 **Pedagogical Insight**: {ex_obj['notes']}")
 
-    ner_input = st.text_area("Input Text for Named Entity Recognition:", value=default_ner_text, height=80, key="ner_input_box")
+    ner_input = st.text_area("Input Text for Named Entity Recognition:", height=80, key="ner_input_box")
 
     if st.button("🚀 Run NER HMM Tagger", key="run_ner_btn", type="primary"):
         process_tagging_task("ner", ner_input)
@@ -545,7 +629,12 @@ with tab_explorer:
     st.header("📊 HMM Model Parameter Inspector")
     st.markdown("Inspect the underlying parameters: Transition Matrix $A$, Initial Vector $\\pi$, and Emission Matrix $B$.")
 
-    exp_task = st.radio("Choose Model to Inspect:", ["Universal POS Tagset (12 States)", "CoNLL NER BIO (9 States)"], horizontal=True)
+    exp_task = st.radio(
+        "Choose Model to Inspect:",
+        ["Universal POS Tagset (12 States)", "CoNLL NER BIO (9 States)"],
+        horizontal=True,
+        key="explorer_model_radio",
+    )
     curr_model = st.session_state["pos_model"] if "POS" in exp_task else st.session_state["ner_model"]
     states = curr_model["states"]
     log_pi = curr_model["log_pi"]
@@ -566,7 +655,7 @@ with tab_explorer:
             text_auto=".1f",
         )
         fig_A.update_layout(height=450, margin=dict(l=30, r=30, t=30, b=30))
-        st.plotly_chart(fig_A, use_container_width=True)
+        st.plotly_chart(fig_A, width="stretch", key="explorer_A_chart")
 
     with col2:
         st.subheader("Initial State Distribution $\\pi$ (Percentages)")
@@ -579,11 +668,15 @@ with tab_explorer:
             color_continuous_scale="Teal",
         )
         fig_pi.update_layout(height=450, margin=dict(l=30, r=30, t=30, b=30))
-        st.plotly_chart(fig_pi, use_container_width=True)
+        st.plotly_chart(fig_pi, width="stretch", key="explorer_pi_chart")
 
     st.markdown("---")
     st.subheader("Top Emitted Words per Hidden State")
-    selected_state = st.selectbox("Select State to Inspect Top Vocabulary Emissions:", states)
+    selected_state = st.selectbox(
+        "Select State to Inspect Top Vocabulary Emissions:",
+        states,
+        key="explorer_state_select",
+    )
     s_idx = states.index(selected_state)
 
     # Invert vocab
@@ -599,7 +692,7 @@ with tab_explorer:
         "Emission Prob P(w | state)": [f"{p:.5f}" for p in top_probs],
         "log B(state, w)": [f"{state_emissions[i]:.3f}" for i in top_indices[:len(top_words)]],
     })
-    st.dataframe(top_df, use_container_width=True)
+    st.dataframe(top_df, width="stretch")
 
 
 # ==============================================================================
@@ -612,9 +705,25 @@ with tab_train:
         "**Unsupervised Baum-Welch (EM)** or **Supervised Tag Correction Feedback**."
     )
 
-    train_task_choice = st.radio("Target Model for Training:", ["POS Model", "NER Model"], horizontal=True, key="train_task_radio")
+    train_col1, train_col2 = st.columns([3, 1])
+    with train_col1:
+        train_task_choice = st.radio(
+            "Target Model for Training:",
+            ["POS Model", "NER Model"],
+            horizontal=True,
+            key="train_task_radio",
+        )
     train_task = "pos" if "POS" in train_task_choice else "ner"
     target_model = st.session_state["pos_model"] if train_task == "pos" else st.session_state["ner_model"]
+
+    with train_col2:
+        st.download_button(
+            f"📥 Export {train_task.upper()} Model (JSON)",
+            data=_serialize_model_json(target_model),
+            file_name=f"{train_task}_model_custom.json",
+            mime="application/json",
+            key=f"export_model_btn_{train_task}",
+        )
 
     train_sub1, train_sub2 = st.tabs([
         "🔬 Unsupervised Baum-Welch (Expectation-Maximization)",
@@ -629,22 +738,26 @@ with tab_train:
             "Each EM step is mathematically guaranteed to increase or maintain observation log-likelihood."
         )
 
-        sample_train_texts = {
-            "pos": "The government announced substantial reforms yesterday .\nFinancial analysts can forecast new market trends .",
-            "ner": "Microsoft acquired GitHub in San Francisco .\nSatya Nadella spoke at the summit in Washington .",
-        }
-
         train_text_input = st.text_area(
             "Input Raw Sentences for Training (one sentence per line):",
-            value=sample_train_texts[train_task],
             height=90,
-            key="bw_text_area",
+            key=f"bw_text_area_{train_task}",
         )
 
         col_em1, col_em2 = st.columns([1, 2])
         with col_em1:
-            num_iters = st.slider("EM Iterations", min_value=1, max_value=10, value=4)
-            run_bw_btn = st.button("🚀 Run Baum-Welch EM Iterations", type="primary", key="run_bw_btn")
+            num_iters = st.slider(
+                "EM Iterations",
+                min_value=1,
+                max_value=10,
+                value=4,
+                key=f"bw_num_iters_{train_task}",
+            )
+            run_bw_btn = st.button(
+                "🚀 Run Baum-Welch EM Iterations",
+                type="primary",
+                key=f"run_bw_btn_{train_task}",
+            )
 
         if run_bw_btn:
             raw_lines = [l.strip() for l in train_text_input.strip().split("\n") if l.strip()]
@@ -680,33 +793,38 @@ with tab_train:
                     history.append(log_lik)
                     progress_bar.progress((it + 1) / num_iters)
 
-                # Store updated parameters
+                # Store updated parameters & convergence history
                 target_model["log_pi"] = curr_pi
                 target_model["log_A"] = curr_A
                 target_model["log_B"] = curr_B
+                st.session_state[f"{train_task}_em_history"] = history
+                st.rerun()
 
-                st.success(f"Successfully ran {num_iters} Baum-Welch EM iterations!")
-
-                # Convergence chart
-                fig_conv = go.Figure()
-                fig_conv.add_trace(
-                    go.Scatter(
-                        x=list(range(1, num_iters + 1)),
-                        y=history,
-                        mode="lines+markers",
-                        line=dict(color="#0969da", width=3),
-                        marker=dict(size=8),
-                        name="Log-Likelihood log P(O | λ)",
-                    )
+        em_history = st.session_state.get(f"{train_task}_em_history", [])
+        if em_history:
+            st.success(
+                f"Latest Baum-Welch run completed ({len(em_history)} iterations; "
+                f"final log-likelihood = {em_history[-1]:.3f})."
+            )
+            fig_conv = go.Figure()
+            fig_conv.add_trace(
+                go.Scatter(
+                    x=list(range(1, len(em_history) + 1)),
+                    y=em_history,
+                    mode="lines+markers",
+                    line=dict(color="#0969da", width=3),
+                    marker=dict(size=8),
+                    name="Log-Likelihood log P(O | λ)",
                 )
-                fig_conv.update_layout(
-                    title="Baum-Welch Log-Likelihood Convergence Curve",
-                    xaxis_title="EM Iteration",
-                    yaxis_title="Total Log-Likelihood",
-                    template="plotly_white",
-                    height=350,
-                )
-                st.plotly_chart(fig_conv, use_container_width=True)
+            )
+            fig_conv.update_layout(
+                title="Baum-Welch Log-Likelihood Convergence Curve",
+                xaxis_title="EM Iteration",
+                yaxis_title="Total Log-Likelihood",
+                template="plotly_white",
+                height=350,
+            )
+            st.plotly_chart(fig_conv, width="stretch", key=f"bw_conv_chart_{train_task}")
 
     with train_sub2:
         st.subheader("Supervised Tag Correction Feedback")
@@ -715,7 +833,10 @@ with tab_train:
             "and click **Incorporate Correction into Counts** to immediately update the model's MLE parameters."
         )
 
-        corr_input = st.text_input("Sentence to Correct:", value="They can fish in a can .", key="corr_sent_input")
+        corr_input = st.text_input(
+            "Sentence to Correct:",
+            key=f"corr_sent_input_{train_task}",
+        )
         corr_tokens = tokenize(corr_input)
 
         if corr_tokens:
@@ -725,6 +846,7 @@ with tab_train:
             v_res = viterbi(em_mat, target_model["log_pi"], target_model["log_A"])
             pred_tags = [target_model["states"][s] for s in v_res["path"]]
 
+            sent_hash = hashlib.md5(f"{train_task}:{corr_input}".encode("utf-8")).hexdigest()[:8]
             st.write("Edit predicted tags below:")
             cols = st.columns(min(len(corr_tokens), 6))
             edited_tags = []
@@ -733,12 +855,23 @@ with tab_train:
                 col = cols[i % len(cols)]
                 with col:
                     tag_idx = states_list.index(p_tag) if p_tag in states_list else 0
-                    new_tag = st.selectbox(f"[{i+1}] {tok}", states_list, index=tag_idx, key=f"corr_tag_{i}")
+                    new_tag = st.selectbox(
+                        f"[{i+1}] {tok}",
+                        states_list,
+                        index=tag_idx,
+                        key=f"corr_tag_{train_task}_{sent_hash}_{i}",
+                    )
                     edited_tags.append(new_tag)
 
-            weight = st.slider("Correction Confidence Weight", min_value=1.0, max_value=20.0, value=5.0)
+            weight = st.slider(
+                "Correction Confidence Weight",
+                min_value=1.0,
+                max_value=20.0,
+                value=5.0,
+                key=f"corr_weight_slider_{train_task}",
+            )
 
-            if st.button("💾 Incorporate Correction into Counts", key="apply_corr_btn"):
+            if st.button("💾 Incorporate Correction into Counts", key=f"apply_corr_btn_{train_task}"):
                 corr_state_indices = [states_list.index(t) for t in edited_tags]
                 new_pi, new_A, new_B, new_vocab = supervised_update(
                     corr_tokens,
