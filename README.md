@@ -72,11 +72,11 @@ Double-click `run_app.bat` or run in PowerShell:
 
 ### 2. Manual Launch
 ```bash
-streamlit run app.py
+python -m streamlit run app.py
 ```
 The application will launch in your browser at `http://localhost:8501`.
 
 ### 3. Run the Verification Tests
 ```bash
-pytest tests/test_hmm.py -v
+python -m pytest tests -v
 ```
