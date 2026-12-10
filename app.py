@@ -150,9 +150,9 @@ if "bw_text_area_ner" not in st.session_state:
         "Satya Nadella spoke at the summit in Washington ."
     )
 if "corr_sent_input_pos" not in st.session_state:
-    st.session_state["corr_sent_input_pos"] = "They can fish in a can ."
+    st.session_state["corr_sent_input_pos"] = "The old man the boat ."
 if "corr_sent_input_ner" not in st.session_state:
-    st.session_state["corr_sent_input_ner"] = "Apple announced that Paris Jackson visited Paris yesterday ."
+    st.session_state["corr_sent_input_ner"] = SHOWCASE_EXAMPLES["ner"][0]["text"]
 
 
 def _sync_example_input(select_key: str, input_key: str, examples: List[Dict[str, str]]) -> None:
@@ -376,7 +376,14 @@ def process_tagging_task(task: str, text: str):
     log_B = model["log_B"]
 
     # 1. Build emissions with morphological OOV smoothing
-    emissions, obs_ids = build_sentence_emissions(tokens, vocab, log_B, states, task=task)
+    emissions, obs_ids = build_sentence_emissions(
+        tokens,
+        vocab,
+        log_B,
+        states,
+        task=task,
+        metadata=model.get("metadata"),
+    )
 
     # 2. Run Viterbi
     vit_res = viterbi(emissions, log_pi, log_A)
@@ -765,22 +772,28 @@ with tab_train:
                 st.error("Please provide at least one sentence for training.")
             else:
                 progress_bar = st.progress(0)
-                emissions_list = []
-                obs_ids_list = []
-                for line in raw_lines:
-                    line_toks = tokenize(line)
-                    em_mat, o_ids = build_sentence_emissions(
-                        line_toks, target_model["vocab"], target_model["log_B"], target_model["states"], task=train_task
-                    )
-                    emissions_list.append(em_mat)
-                    obs_ids_list.append(o_ids)
-
+                tokenized_lines = [tokenize(line) for line in raw_lines]
                 history = []
                 curr_pi = target_model["log_pi"].copy()
                 curr_A = target_model["log_A"].copy()
                 curr_B = target_model["log_B"].copy()
+                meta = target_model.get("metadata")
 
                 for it in range(num_iters):
+                    emissions_list = []
+                    obs_ids_list = []
+                    for line_toks in tokenized_lines:
+                        em_mat, o_ids = build_sentence_emissions(
+                            line_toks,
+                            target_model["vocab"],
+                            curr_B,
+                            target_model["states"],
+                            task=train_task,
+                            metadata=meta,
+                        )
+                        emissions_list.append(em_mat)
+                        obs_ids_list.append(o_ids)
+
                     curr_pi, curr_A, curr_B, log_lik = baum_welch_step(
                         emissions_list,
                         obs_ids_list,
@@ -788,7 +801,8 @@ with tab_train:
                         curr_A,
                         curr_B,
                         vocab_size=len(target_model["vocab"]),
-                        pseudocount=1e-3,
+                        pseudocount=1e-4,
+                        prior_weight=500.0,
                     )
                     history.append(log_lik)
                     progress_bar.progress((it + 1) / num_iters)
@@ -840,8 +854,14 @@ with tab_train:
         corr_tokens = tokenize(corr_input)
 
         if corr_tokens:
+            meta = target_model.get("metadata")
             em_mat, _ = build_sentence_emissions(
-                corr_tokens, target_model["vocab"], target_model["log_B"], target_model["states"], task=train_task
+                corr_tokens,
+                target_model["vocab"],
+                target_model["log_B"],
+                target_model["states"],
+                task=train_task,
+                metadata=meta,
             )
             v_res = viterbi(em_mat, target_model["log_pi"], target_model["log_A"])
             pred_tags = [target_model["states"][s] for s in v_res["path"]]
@@ -881,6 +901,7 @@ with tab_train:
                     target_model["log_A"],
                     target_model["log_B"],
                     weight=weight,
+                    case_sensitive=bool((meta or {}).get("case_sensitive", False)),
                 )
                 target_model["log_pi"] = new_pi
                 target_model["log_A"] = new_A

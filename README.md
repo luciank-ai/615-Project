@@ -18,11 +18,12 @@ An interactive, high-performance web application built with **Streamlit**, **Num
    - **Step-by-Step Scrubber**: Interactive slider allowing users to step through time $t$, displaying candidate state scores and backpointer decisions.
 
 3. **Curated Ambiguity Benchmarks**:
-   - Syntactic Ambiguity: *"Time flies like an arrow; fruit flies like a banana."*
-   - Modal/Noun Polysemy: *"They can fish in a can."*
-   - Garden-Path Syntax: *"The old man the boat."*
-   - Entity Polysemy: *"Apple announced that Paris Jackson visited Paris yesterday."*
-   - Multi-Entity Identical Tokens: *"The Washington Post reported that George Washington crossed the Delaware River in Washington."*
+   - Syntactic Context Disambiguation (`flies`): *"Time flies swiftly ; the flies love a banana ."*
+   - Verb vs. Preposition Polysemy (`like`): *"I like to watch the flies fly like an arrow ."*
+   - Triple Polysemy (`watch`): *"We watch the guards watch the old watch ."*
+   - Contractions & OOV Morphology: *"She doesn't want to buy shiny headphones quickly ."*
+   - Model Limitation (Garden-Path Syntax): *"The old man the boat ."*
+   - NER Polysemy & Case Sensitivity: *"The Washington Post reported that Satya Nadella spoke in Washington ."* and *"Barack Obama visited London and ate an apple in New York yesterday ."*
 
 4. **Dynamic Model Training & Adaptation**:
    - **Unsupervised Baum-Welch (EM)**: Re-estimates transition and emission parameters from unannotated text using Forward-Backward expectations, displaying log-likelihood convergence.

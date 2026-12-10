@@ -295,6 +295,7 @@ def baum_welch_step(
     log_B: np.ndarray,
     vocab_size: int,
     pseudocount: float = 1e-4,
+    prior_weight: float = 0.0,
 ) -> Tuple[np.ndarray, np.ndarray, np.ndarray, float]:
     """Executes a single Baum-Welch (Expectation-Maximization) iteration.
 
@@ -314,6 +315,9 @@ def baum_welch_step(
         Size of vocabulary M.
     pseudocount : float
         Additive smoothing constant to prevent zero probabilities.
+    prior_weight : float
+        Optional Dirichlet/MAP prior weight preserving pretrained parameters
+        when adapting on small user-provided text batches.
 
     Returns
     -------
@@ -323,10 +327,15 @@ def baum_welch_step(
     N = len(log_pi)
     M = vocab_size
 
-    # Accumulated expected counts initialized with pseudocount
-    expected_pi_counts = np.full(N, pseudocount, dtype=np.float64)
-    expected_A_counts = np.full((N, N), pseudocount, dtype=np.float64)
-    expected_B_counts = np.full((N, M), pseudocount, dtype=np.float64)
+    # Accumulated expected counts initialized with pseudocount (+ optional MAP prior)
+    if prior_weight > 0.0:
+        expected_pi_counts = prior_weight * np.exp(log_pi) + pseudocount
+        expected_A_counts = prior_weight * np.exp(log_A) + pseudocount
+        expected_B_counts = prior_weight * np.exp(log_B) + (pseudocount / max(M, 1))
+    else:
+        expected_pi_counts = np.full(N, pseudocount, dtype=np.float64)
+        expected_A_counts = np.full((N, N), pseudocount, dtype=np.float64)
+        expected_B_counts = np.full((N, M), pseudocount, dtype=np.float64)
 
     total_dataset_log_lik = 0.0
 
@@ -391,6 +400,7 @@ def supervised_update(
     log_B: np.ndarray,
     weight: float = 5.0,
     pseudocount: float = 1e-4,
+    case_sensitive: bool = False,
 ) -> Tuple[np.ndarray, np.ndarray, np.ndarray, Dict[str, int]]:
     """Updates model parameters via supervised counts from user feedback.
 
@@ -408,6 +418,8 @@ def supervised_update(
         Pseudocount weight applied to the user-corrected sequence.
     pseudocount : float
         Baseline smoothing constant.
+    case_sensitive : bool
+        Whether vocabulary keys preserve casing (True for NER, False for POS).
 
     Returns
     -------
@@ -419,19 +431,18 @@ def supervised_update(
     updated_vocab = dict(vocab)
 
     # Convert log-probabilities back to approximate empirical frequency counts
-    # Using a baseline effective count N_eff = 1000
     N_eff = 1000.0
     pi_counts = np.exp(log_pi) * N_eff
     A_counts = np.exp(log_A) * N_eff
 
     # Expand B matrix if new vocabulary words were introduced
     for word in token_strings:
-        w_lower = word.lower()
-        if w_lower not in updated_vocab:
-            updated_vocab[w_lower] = len(updated_vocab)
+        w_key = word if case_sensitive else word.lower()
+        if w_key not in updated_vocab:
+            updated_vocab[w_key] = len(updated_vocab)
 
     M = len(updated_vocab)
-    B_counts = np.full((N, M), pseudocount, dtype=np.float64)
+    B_counts = np.full((N, M), pseudocount / max(M, 1), dtype=np.float64)
     old_M = log_B.shape[1]
     B_counts[:, :old_M] += np.exp(log_B) * N_eff
 
@@ -442,7 +453,8 @@ def supervised_update(
 
         for t in range(T):
             st = corrected_state_indices[t]
-            w_idx = updated_vocab[token_strings[t].lower()]
+            w_key = token_strings[t] if case_sensitive else token_strings[t].lower()
+            w_idx = updated_vocab[w_key]
             B_counts[st, w_idx] += weight
 
             if t < T - 1:

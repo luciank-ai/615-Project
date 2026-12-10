@@ -73,48 +73,65 @@ TAG_DESCRIPTIONS = {
 SHOWCASE_EXAMPLES = {
     "pos": [
         {
-            "title": "Syntactic Ambiguity (flies / like)",
-            "text": "Time flies like an arrow ; fruit flies like a banana .",
+            "title": "Syntactic Context Disambiguation (flies: VERB vs. NOUN)",
+            "text": "Time flies swiftly ; the flies love a banana .",
             "notes": (
-                "Notice how 'flies' shifts from VERB ('Time flies') to NOUN ('fruit flies'), "
-                "and 'like' shifts from PREP/ADP ('like an arrow') to VERB ('fruit flies like'). "
-                "The HMM transition matrix prior resolves this emission ambiguity!"
+                "Notice how 'flies' shifts from VERB ('Time flies swiftly') to NOUN ('the flies love'). "
+                "The HMM transition matrix prior resolves the lexical ambiguity of 'flies' using "
+                "the surrounding context (NOUN -> VERB -> ADV vs. DET -> NOUN -> VERB)."
             ),
         },
         {
-            "title": "Modal vs. Noun Polysemy (can / fish)",
-            "text": "They can fish in a can .",
+            "title": "Lexical Polysemy: Verb vs. Preposition (like / flies)",
+            "text": "I like to watch the flies fly like an arrow .",
             "notes": (
-                "The word 'can' appears first as a modal VERB following PRON 'They', "
-                "and later as a NOUN preceded by DET 'a'. 'Fish' functions as a VERB. "
-                "Watch how the Viterbi trellis transitions navigate this."
+                "'like' appears first as a main VERB after PRON ('I like to watch') and later as an "
+                "adposition/preposition ADP ('like an arrow'), while 'flies' is a NOUN after DET ('the flies') "
+                "and 'fly' is a VERB."
             ),
         },
         {
-            "title": "Garden-Path Syntax (man)",
+            "title": "Triple Polysemy Across Contexts (watch: VERB / VERB / NOUN)",
+            "text": "We watch the guards watch the old watch .",
+            "notes": (
+                "The exact same word 'watch' appears three times with distinct syntactic roles: "
+                "finite VERB ('We watch'), bare-infinitive VERB ('guards watch'), and NOUN ('the old watch')."
+            ),
+        },
+        {
+            "title": "Contractions & OOV Morphological Suffixes",
+            "text": "She doesn't want to buy shiny headphones quickly .",
+            "notes": (
+                "Demonstrates contraction handling ('doesn't' -> VERB) and morphologically conditioned "
+                "smoothing for unseen words ('headphones' -> NOUN, 'quickly' -> ADV)."
+            ),
+        },
+        {
+            "title": "Model Limitation: Garden-Path Syntax (man)",
             "text": "The old man the boat .",
             "notes": (
-                "A classic linguistic garden-path sentence: 'man' is used as a VERB ('to operate/crew') "
-                "rather than a NOUN, and 'old' is the nominal subject."
+                "Why 1st-order HMMs can fail on garden-path sentences: here 'man' is linguistically a VERB "
+                "('to crew/operate'), but in natural corpora 'old' is overwhelmingly ADJ and 'man' is 400x more "
+                "frequent as NOUN than VERB. Local bigram transitions cannot override that +10 log-prob emission "
+                "prior without global clause-level structure. Try correcting it in Tab 4!"
             ),
         },
     ],
     "ner": [
         {
-            "title": "Entity vs. Common Noun & Polysemy (Apple / Paris)",
-            "text": "Apple announced that Paris Jackson visited Paris yesterday .",
+            "title": "Person, Organization & Location Entities (Washington Post)",
+            "text": "The Washington Post reported that Satya Nadella spoke in Washington .",
             "notes": (
-                "Disambiguates 'Apple' as an Organization (B-ORG) rather than fruit, "
-                "'Paris Jackson' as a Person (B-PER, I-PER), and 'Paris' as a Location (B-LOC). "
-                "Contextual transition probabilities guide the entity classification."
+                "Disambiguates 'Washington' in 'The Washington Post' (B-ORG, I-ORG) vs. 'in Washington' (B-LOC), "
+                "while identifying unseen person name 'Satya Nadella' (B-PER, I-PER) via OOV capitalization cues."
             ),
         },
         {
-            "title": "Identical Token Across Three Entity Types (Washington)",
-            "text": "The Washington Post reported that George Washington crossed the Delaware River in Washington .",
+            "title": "Common Noun vs. Proper Location & Person (apple / New York)",
+            "text": "Barack Obama visited London and ate an apple in New York yesterday .",
             "notes": (
-                "The single word 'Washington' appears 3 times with 3 completely different entities: "
-                "B-ORG ('The Washington Post'), I-PER ('George Washington'), and B-LOC ('in Washington')."
+                "Case-sensitive NER distinguishes lowercase common noun 'apple' (O) from capitalized entity spans "
+                "'Barack Obama' (B-PER, I-PER), 'London' (B-LOC), and 'New York' (B-LOC, I-LOC)."
             ),
         },
     ],
@@ -122,11 +139,12 @@ SHOWCASE_EXAMPLES = {
 
 
 def tokenize(text: str) -> List[str]:
-    """Tokenize user input into words, punctuation, and contractions cleanly."""
+    """Tokenize user input into words, contractions, possessives, and punctuation cleanly."""
     if not text or not text.strip():
         return []
-    # Regex splitting words, contractions, numbers, and individual punctuation marks
-    pattern = r"\w+(?:'\w+)?|[^\w\s]"
+    # Keep negative contractions like doesn't together (matching Brown),
+    # split possessive 's cleanly (matching Treebank), and separate punctuation.
+    pattern = r"\w+n't\b|\w+(?='s\b)|'s\b|\w+(?:'\w+)?|[^\w\s]"
     tokens = re.findall(pattern, text)
     return tokens
 
@@ -135,14 +153,17 @@ def get_morphological_emission_logprobs(
     token: str,
     states: List[str],
     task: str = "pos",
+    vocab_size: int = 10000,
+    token_pos: int = 1,
+    metadata: Optional[Dict[str, Any]] = None,
 ) -> np.ndarray:
-    """Computes a smoothed emission distribution for unknown words using morphological cues.
+    """Computes a scaled emission distribution for unknown words using morphological cues.
 
     Prevents uniform flat noise on OOV words by utilizing capitalization,
-    digits, and productive grammatical suffixes.
+    sentence position, digits, and productive grammatical suffixes, scaled
+    to match the 1/M empirical emission matrix scale.
     """
     N = len(states)
-    probs = np.full(N, 0.05, dtype=np.float64)
     state_to_idx = {s: i for i, s in enumerate(states)}
 
     is_title = token[0].isupper() if token else False
@@ -152,48 +173,79 @@ def get_morphological_emission_logprobs(
     lower = token.lower()
 
     if task == "pos":
+        probs = np.full(N, 0.02, dtype=np.float64)
         if is_punct:
             if "." in state_to_idx:
-                probs[state_to_idx["."]] += 10.0
+                probs[state_to_idx["."]] += 20.0
         elif is_numeric:
             if "NUM" in state_to_idx:
-                probs[state_to_idx["NUM"]] += 10.0
+                probs[state_to_idx["NUM"]] += 20.0
+        elif lower == "'s":
+            if "PRT" in state_to_idx:
+                probs[state_to_idx["PRT"]] += 20.0
+        elif lower.endswith("n't"):
+            if "ADV" in state_to_idx:
+                probs[state_to_idx["ADV"]] += 10.0
+            if "VERB" in state_to_idx:
+                probs[state_to_idx["VERB"]] += 10.0
         else:
             if is_title or is_all_caps:
                 if "NOUN" in state_to_idx:
                     probs[state_to_idx["NOUN"]] += 6.0
-            if lower.endswith(("ing", "ed", "ize", "ise", "ate")):
+            if lower.endswith(("ing", "ed", "ize", "ise", "ate", "ify")):
                 if "VERB" in state_to_idx:
                     probs[state_to_idx["VERB"]] += 7.0
             if lower.endswith("ly"):
                 if "ADV" in state_to_idx:
                     probs[state_to_idx["ADV"]] += 8.0
-            if lower.endswith(("able", "ible", "al", "ful", "ic", "ive", "less", "ous")):
+            if lower.endswith(("able", "ible", "al", "ful", "ic", "ive", "less", "ous", "est")):
                 if "ADJ" in state_to_idx:
                     probs[state_to_idx["ADJ"]] += 7.0
-            if lower.endswith(("tion", "ment", "ness", "ity", "ism", "er", "or", "ist", "ship")):
+            if lower.endswith(("tion", "ment", "ness", "ity", "ism", "er", "or", "ist", "ship", "s")) and not lower.endswith(("ss", "us", "is")):
                 if "NOUN" in state_to_idx:
-                    probs[state_to_idx["NOUN"]] += 7.0
+                    probs[state_to_idx["NOUN"]] += 6.0
+                if lower.endswith("s") and "VERB" in state_to_idx:
+                    probs[state_to_idx["VERB"]] += 3.5
+
+        probs = probs / np.sum(probs)
+        return np.log(np.maximum(probs, 1e-12)) - np.log(max(vocab_size, 100))
 
     elif task == "ner":
+        probs = np.full(N, 1e-4, dtype=np.float64)
+        meta = metadata or {}
         if is_punct or is_numeric:
             if "O" in state_to_idx:
-                probs[state_to_idx["O"]] += 10.0
+                probs[state_to_idx["O"]] = 0.999
         elif is_title or is_all_caps:
-            # Boost entity start tags
-            for ent in ["B-PER", "B-ORG", "B-LOC", "B-MISC"]:
-                if ent in state_to_idx:
-                    probs[state_to_idx[ent]] += 3.0
-            if "O" in state_to_idx:
-                probs[state_to_idx["O"]] += 1.0
+            key = "hapax_cap_mid" if token_pos > 0 else "hapax_cap_init"
+            if key in meta:
+                for i, s in enumerate(states):
+                    probs[i] = float(meta[key].get(s, 1e-5))
+            else:
+                if token_pos > 0:
+                    for ent, wt in [("B-PER", 0.15), ("I-PER", 0.22), ("B-ORG", 0.15), ("I-ORG", 0.10), ("B-LOC", 0.08), ("I-LOC", 0.05), ("B-MISC", 0.08), ("I-MISC", 0.07)]:
+                        if ent in state_to_idx:
+                            probs[state_to_idx[ent]] = wt
+                    if "O" in state_to_idx:
+                        probs[state_to_idx["O"]] = 0.004
+                else:
+                    for ent, wt in [("B-PER", 0.15), ("B-ORG", 0.15), ("B-LOC", 0.08), ("B-MISC", 0.05)]:
+                        if ent in state_to_idx:
+                            probs[state_to_idx[ent]] = wt
+                    if "O" in state_to_idx:
+                        probs[state_to_idx["O"]] = 0.03
         else:
-            # Lowercase words in English are predominantly non-entities
-            if "O" in state_to_idx:
-                probs[state_to_idx["O"]] += 8.0
+            key = "hapax_low_mid" if token_pos > 0 else "hapax_low_init"
+            if key in meta:
+                for i, s in enumerate(states):
+                    probs[i] = float(meta[key].get(s, 1e-5))
+            elif "O" in state_to_idx:
+                probs[state_to_idx["O"]] = 0.95
 
-    # Normalize to probabilities then convert to log
-    probs = probs / np.sum(probs)
-    return np.log(np.maximum(probs, 1e-12))
+        return np.log(np.maximum(probs, 1e-8)) - np.log(max(vocab_size, 100))
+
+    probs = np.full(N, 1.0 / N, dtype=np.float64)
+    return np.log(probs) - np.log(max(vocab_size, 100))
 
 
 def build_sentence_emissions(
@@ -202,6 +254,7 @@ def build_sentence_emissions(
     log_B: np.ndarray,
     states: List[str],
     task: str = "pos",
+    metadata: Optional[Dict[str, Any]] = None,
 ) -> Tuple[np.ndarray, List[Optional[int]]]:
     """Builds the (T, N) emission log-probability matrix for a sequence of tokens.
 
@@ -210,20 +263,42 @@ def build_sentence_emissions(
     """
     T = len(tokens)
     N = len(states)
+    M = max(len(vocab), 100)
+    case_sensitive = bool((metadata or {}).get("case_sensitive", False))
     emission_matrix = np.zeros((T, N), dtype=np.float64)
     obs_ids: List[Optional[int]] = []
 
     for t, tok in enumerate(tokens):
-        w_lower = tok.lower()
-        if w_lower in vocab:
-            w_idx = vocab[w_lower]
-            emission_matrix[t, :] = log_B[:, w_idx]
-            obs_ids.append(w_idx)
+        if case_sensitive:
+            if tok in vocab:
+                w_idx = vocab[tok]
+                emission_matrix[t, :] = log_B[:, w_idx]
+                obs_ids.append(w_idx)
+                continue
+            elif tok.islower() and tok.lower() in vocab:
+                w_idx = vocab[tok.lower()]
+                emission_matrix[t, :] = log_B[:, w_idx]
+                obs_ids.append(w_idx)
+                continue
         else:
-            # OOV token: use morphological heuristics
-            morph_logprobs = get_morphological_emission_logprobs(tok, states, task=task)
-            emission_matrix[t, :] = morph_logprobs
-            obs_ids.append(None)
+            w_lower = tok.lower()
+            if w_lower in vocab:
+                w_idx = vocab[w_lower]
+                emission_matrix[t, :] = log_B[:, w_idx]
+                obs_ids.append(w_idx)
+                continue
+
+        # OOV token: use morphological heuristics
+        morph_logprobs = get_morphological_emission_logprobs(
+            tok,
+            states,
+            task=task,
+            vocab_size=M,
+            token_pos=t,
+            metadata=metadata,
+        )
+        emission_matrix[t, :] = morph_logprobs
+        obs_ids.append(None)
 
     return emission_matrix, obs_ids
 
